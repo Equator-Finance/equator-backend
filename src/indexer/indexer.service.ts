@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { ContractStatus } from '@prisma/client';
+import { ContractStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ForwardEvent, SorobanService } from '../soroban/soroban.service';
 import { fixedPointToRate, tokenAmountToUsd } from '../soroban/scaling';
+import { RfqGateway } from '../rfq/rfq.gateway';
 
 const INDEXER_CURSOR_ID = 'singleton';
 
@@ -25,6 +26,7 @@ export class IndexerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly soroban: SorobanService,
+    @Optional() private readonly rfqGateway?: RfqGateway,
   ) {}
 
   @Cron(CronExpression.EVERY_10_SECONDS)
@@ -62,10 +64,13 @@ export class IndexerService {
     }
   }
 
-  private async applyEvent(event: ForwardEvent) {
+  async applyEvent(event: ForwardEvent) {
     const { forward } = event;
     const status = EVENT_KIND_TO_STATUS[event.kind];
-    const settlementRate = forward.settlement_rate > 0n ? fixedPointToRate(forward.settlement_rate) : null;
+    const settlementRateStr =
+      forward.settlement_rate > 0n ? fixedPointToRate(forward.settlement_rate) : null;
+    const strikeRateStr = fixedPointToRate(forward.strike_rate);
+    const notionalUsdStr = tokenAmountToUsd(forward.notional_usd);
 
     await this.prisma.onChainContract.upsert({
       where: { contractId: event.contractId },
@@ -73,9 +78,9 @@ export class IndexerService {
         contractId: event.contractId,
         lastEventId: event.id,
         currencyPair: forward.currency_pair,
-        notionalUsd: tokenAmountToUsd(forward.notional_usd),
-        strikeRate: fixedPointToRate(forward.strike_rate),
-        settlementRate,
+        notionalUsd: new Prisma.Decimal(notionalUsdStr),
+        strikeRate: new Prisma.Decimal(strikeRateStr),
+        settlementRate: settlementRateStr ? new Prisma.Decimal(settlementRateStr) : null,
         maturityTimestamp: new Date(Number(forward.maturity_timestamp) * 1000),
         status,
         lastIndexedBlock: BigInt(event.ledger),
@@ -83,10 +88,33 @@ export class IndexerService {
       update: {
         lastEventId: event.id,
         status,
-        settlementRate,
+        settlementRate: settlementRateStr ? new Prisma.Decimal(settlementRateStr) : null,
         lastIndexedBlock: BigInt(event.ledger),
       },
     });
+
+    // Push notification scoped to counterparties
+    if (this.rfqGateway) {
+      if (event.kind === 'activated') {
+        this.rfqGateway.notifyForwardActivated({
+          contractId: event.contractId.toString(),
+          importer: forward.importer,
+          marketMaker: forward.market_maker,
+          currencyPair: forward.currency_pair,
+          notionalUsd: notionalUsdStr,
+          strikeRate: strikeRateStr,
+          maturityTimestamp: new Date(Number(forward.maturity_timestamp) * 1000).toISOString(),
+        });
+      } else if (event.kind === 'settled') {
+        this.rfqGateway.notifyForwardSettled({
+          contractId: event.contractId.toString(),
+          importer: forward.importer,
+          marketMaker: forward.market_maker,
+          currencyPair: forward.currency_pair,
+          settlementRate: settlementRateStr ?? '0.0000',
+        });
+      }
+    }
   }
 
   private async getCursor(): Promise<number> {

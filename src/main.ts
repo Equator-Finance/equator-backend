@@ -2,9 +2,15 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
 import { RedisIoAdapter } from './redis-io.adapter';
+import { StructuredLogger } from './logger/structured-logger.service';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    bufferLogs: true,
+  });
+
+  const structuredLogger = app.get(StructuredLogger);
+  app.useLogger(structuredLogger);
 
   app.enableCors({
     origin: '*',
@@ -24,6 +30,6 @@ async function bootstrap() {
 
   const port = process.env.PORT || 4000;
   await app.listen(port);
-  console.log(`🚀 Equator Backend running on port ${port}`);
+  structuredLogger.log(`🚀 Equator Backend running on port ${port}`, 'Bootstrap');
 }
 bootstrap();

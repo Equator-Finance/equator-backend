@@ -4,6 +4,6 @@ import { RfqService } from './rfq.service';
 
 @Module({
   providers: [RfqGateway, RfqService],
-  exports: [RfqService],
+  exports: [RfqGateway, RfqService],
 })
 export class RfqModule {}

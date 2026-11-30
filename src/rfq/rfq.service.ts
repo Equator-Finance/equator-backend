@@ -5,25 +5,25 @@ import { PrismaService } from '../prisma/prisma.service';
 export interface RFQPayload {
   importerAddress: string;
   currencyPair: string;
-  notionalUsd: number;
+  notionalUsd: string | number;
   maturityDays: number;
 }
 
 export interface QuotePayload {
   rfqId: string;
   deskAddress: string;
-  strikeRate: number;
-  premiumPercent: number;
-  deskMarginUsd: number;
+  strikeRate: string | number;
+  premiumPercent: string | number;
+  deskMarginUsd: string | number;
 }
 
 export interface QuoteRecord {
   id: string;
   rfqId: string;
   deskAddress: string;
-  strikeRate: number;
-  premiumPercent: number;
-  deskMarginUsd: number;
+  strikeRate: string;
+  premiumPercent: string;
+  deskMarginUsd: string;
   status: string;
   createdAt: Date;
 }
@@ -32,7 +32,7 @@ export interface RFQRecord {
   id: string;
   importerAddress: string;
   currencyPair: string;
-  notionalUsd: number;
+  notionalUsd: string;
   maturityDays: number;
   status: string;
   createdAt: Date;
@@ -49,25 +49,25 @@ const quoteWithRelations = Prisma.validator<Prisma.QuoteDefaultArgs>()({
 });
 type QuoteWithRelations = Prisma.QuoteGetPayload<typeof quoteWithRelations>;
 
-function toQuoteRecord(quote: QuoteWithRelations): QuoteRecord {
+export function toQuoteRecord(quote: QuoteWithRelations): QuoteRecord {
   return {
     id: quote.id,
     rfqId: quote.rfqId,
     deskAddress: quote.desk.walletAddress,
-    strikeRate: quote.strikeRate.toNumber(),
-    premiumPercent: quote.premiumPercent.toNumber(),
-    deskMarginUsd: quote.deskMarginUsd.toNumber(),
+    strikeRate: quote.strikeRate.toString(),
+    premiumPercent: quote.premiumPercent.toString(),
+    deskMarginUsd: quote.deskMarginUsd.toString(),
     status: quote.status,
     createdAt: quote.createdAt,
   };
 }
 
-function toRfqRecord(rfq: RfqWithRelations): RFQRecord {
+export function toRfqRecord(rfq: RfqWithRelations): RFQRecord {
   return {
     id: rfq.id,
     importerAddress: rfq.importer.walletAddress,
     currencyPair: rfq.currencyPair,
-    notionalUsd: rfq.notionalUsd.toNumber(),
+    notionalUsd: rfq.notionalUsd.toString(),
     maturityDays: rfq.maturityDays,
     status: rfq.status,
     createdAt: rfq.createdAt,
@@ -94,7 +94,7 @@ export class RfqService {
       data: {
         importerId: importer.id,
         currencyPair: payload.currencyPair,
-        notionalUsd: payload.notionalUsd,
+        notionalUsd: new Prisma.Decimal(payload.notionalUsd.toString()),
         maturityDays: payload.maturityDays,
         status: 'OPEN',
       },
@@ -105,7 +105,10 @@ export class RfqService {
   }
 
   async submitQuote(payload: QuotePayload): Promise<{ rfq: RFQRecord; quote: QuoteRecord }> {
-    const existingRfq = await this.prisma.rfq.findUnique({ where: { id: payload.rfqId } });
+    const existingRfq = await this.prisma.rfq.findUnique({
+      where: { id: payload.rfqId },
+      ...rfqWithRelations,
+    });
     if (!existingRfq) throw new Error(`RFQ ${payload.rfqId} not found`);
 
     const desk = await this.upsertUser(payload.deskAddress, 'MARKET_MAKER');
@@ -114,9 +117,9 @@ export class RfqService {
       data: {
         rfqId: payload.rfqId,
         deskId: desk.id,
-        strikeRate: payload.strikeRate,
-        premiumPercent: payload.premiumPercent,
-        deskMarginUsd: payload.deskMarginUsd,
+        strikeRate: new Prisma.Decimal(payload.strikeRate.toString()),
+        premiumPercent: new Prisma.Decimal(payload.premiumPercent.toString()),
+        deskMarginUsd: new Prisma.Decimal(payload.deskMarginUsd.toString()),
         status: 'PENDING',
       },
       ...quoteWithRelations,

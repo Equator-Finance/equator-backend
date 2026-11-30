@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { ContractStatus } from '@prisma/client';
+import { ContractStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { SorobanService } from '../soroban/soroban.service';
 import { OracleService } from '../oracle/oracle.service';
 import { rateToFixedPoint } from '../soroban/scaling';
+import { RfqGateway } from '../rfq/rfq.gateway';
 
 @Injectable()
 export class RelayerService {
@@ -16,6 +17,7 @@ export class RelayerService {
     private readonly prisma: PrismaService,
     private readonly soroban: SorobanService,
     private readonly oracle: OracleService,
+    @Optional() private readonly rfqGateway?: RfqGateway,
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -51,7 +53,7 @@ export class RelayerService {
     }
   }
 
-  private async settleContract(contractId: bigint, currencyPair: string): Promise<void> {
+  async settleContract(contractId: bigint, currencyPair: string): Promise<void> {
     try {
       const spotRate = await this.oracle.getSpotRate(currencyPair);
       const settlementRateFixedPoint = rateToFixedPoint(spotRate);
@@ -66,7 +68,10 @@ export class RelayerService {
       // once it observes the `settled` event this transaction emitted.
       await this.prisma.onChainContract.update({
         where: { contractId },
-        data: { status: ContractStatus.SETTLED, settlementRate: spotRate },
+        data: {
+          status: ContractStatus.SETTLED,
+          settlementRate: new Prisma.Decimal(spotRate.toString()),
+        },
       });
 
       this.logger.log(`Settled forward #${contractId} in tx ${txHash}`);

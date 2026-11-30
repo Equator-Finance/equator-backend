@@ -8,8 +8,44 @@ on:
 
 jobs:
   test-and-build:
-    name: Build Verification
+    name: Lint, Typecheck, Test & Build Verification
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: equator
+          POSTGRES_PASSWORD: equatorpass
+          POSTGRES_DB: equator_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: "postgresql://equator:equatorpass@localhost:5432/equator_db?schema=public"
+      REDIS_URL: "redis://localhost:6379"
+      NODE_ENV: test
+      PORT: 4000
+      SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org"
+      STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
+      ESCROW_CONTRACT_ID: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
+      ORACLE_SECRET_KEY: "SDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+      JWT_SECRET: "test-jwt-secret"
 
     steps:
       - name: Checkout repository
@@ -24,8 +60,26 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Validate Prisma schema
+        run: npx prisma validate
+
+      - name: Check migrations are in sync with schema
+        run: npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --exit-code
+
       - name: Generate Prisma client
         run: npm run prisma:generate
+
+      - name: Run Prisma migrations
+        run: npx prisma migrate deploy
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run test suite with coverage
+        run: npm run test:cov
 
       - name: Build NestJS application
         run: npm run build
