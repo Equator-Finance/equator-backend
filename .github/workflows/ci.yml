@@ -43,8 +43,6 @@ jobs:
       PORT: 4000
       SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org"
       STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
-      ESCROW_CONTRACT_ID: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"
-      ORACLE_SECRET_KEY: "SDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
       JWT_SECRET: "test-jwt-secret"
 
     steps:
@@ -63,14 +61,16 @@ jobs:
       - name: Validate Prisma schema
         run: npx prisma validate
 
-      - name: Check migrations are in sync with schema
-        run: npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --exit-code
-
       - name: Generate Prisma client
         run: npm run prisma:generate
 
       - name: Run Prisma migrations
         run: npx prisma migrate deploy
+
+      # Compare the freshly migrated DB against schema.prisma; exits 2 if a
+      # migration is missing. (--from-migrations would need a shadow database.)
+      - name: Check migrations are in sync with schema
+        run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
 
       - name: Run ESLint
         run: npm run lint

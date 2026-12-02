@@ -70,12 +70,7 @@ describe('Soroban Scaling Utilities', () => {
     });
 
     it('should round-trip large notional amounts without losing precision', () => {
-      const amounts = [
-        '1000000.1234567',
-        '50000000.0000000',
-        '0.0000001',
-        '123456789.9876543',
-      ];
+      const amounts = ['1000000.1234567', '50000000.0000000', '0.0000001', '123456789.9876543'];
       for (const amt of amounts) {
         expect(tokenAmountToUsd(usdToTokenAmount(amt))).toBe(amt);
       }

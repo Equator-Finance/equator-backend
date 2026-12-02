@@ -53,8 +53,7 @@ export class SorobanService {
       this.config.get<string>('SOROBAN_RPC_URL') || 'https://soroban-testnet.stellar.org';
     this.server = new SorobanRpc.Server(rpcUrl, { allowHttp: rpcUrl.startsWith('http://') });
     this.networkPassphrase =
-      this.config.get<string>('STELLAR_NETWORK_PASSPHRASE') ||
-      'Test SDF Network ; September 2015';
+      this.config.get<string>('STELLAR_NETWORK_PASSPHRASE') || 'Test SDF Network ; September 2015';
     this.escrowContractId = this.config.get<string>('ESCROW_CONTRACT_ID') ?? '';
 
     const secret = this.config.get<string>('ORACLE_SECRET_KEY');

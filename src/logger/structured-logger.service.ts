@@ -1,4 +1,4 @@
-import { Injectable, LoggerService, Scope } from '@nestjs/common';
+import { Injectable, LoggerService } from '@nestjs/common';
 import pino, { Logger as PinoLogger } from 'pino';
 
 export interface LogContext {
@@ -9,7 +9,9 @@ export interface LogContext {
   [key: string]: any;
 }
 
-@Injectable({ scope: Scope.TRANSIENT })
+// Singleton scope: main.ts resolves this with app.get(), which throws for
+// TRANSIENT providers, and app.useLogger() needs one shared instance anyway.
+@Injectable()
 export class StructuredLogger implements LoggerService {
   private pinoLogger: PinoLogger;
   private contextName?: string;

@@ -17,10 +17,7 @@ describe('RfqGateway', () => {
     };
 
     const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        RfqGateway,
-        { provide: RfqService, useValue: mockRfqService },
-      ],
+      providers: [RfqGateway, { provide: RfqService, useValue: mockRfqService }],
     }).compile();
 
     gateway = module.get<RfqGateway>(RfqGateway);
@@ -129,30 +126,34 @@ describe('RfqGateway', () => {
     });
   });
 
+  /** Makes server.to(room) return a per-room emit spy, so we can assert what each room received. */
+  function captureRoomEmits() {
+    const emits: Record<string, jest.Mock> = {};
+    mockServer.to.mockImplementation((room: string) => {
+      emits[room] = emits[room] ?? jest.fn();
+      return { emit: emits[room] };
+    });
+    return emits;
+  }
+
   describe('handleSubmitQuote', () => {
-    it('scopes quote_broadcast ONLY to RFQ owner and quoting desk', async () => {
-      const mockSocket: any = {
-        id: 'socket-desk',
-        join: jest.fn(),
-      };
+    it('sends the importer every quote but the quoting desk only its own', async () => {
+      const mockSocket: any = { id: 'socket-desk', join: jest.fn(), data: {} };
 
       const quoteResult: any = {
         rfq: {
           id: 'rfq-1',
           importerAddress: 'G_IMPORTER_1',
           status: 'QUOTED',
+          quotes: [
+            { id: 'quote-0', deskAddress: 'G_DESK_COMPETITOR', strikeRate: '1540.0000' },
+            { id: 'quote-1', deskAddress: 'G_DESK_1', strikeRate: '1550.0000' },
+          ],
         },
-        quote: {
-          id: 'quote-1',
-          deskAddress: 'G_DESK_1',
-          strikeRate: '1550.0000',
-        },
+        quote: { id: 'quote-1', deskAddress: 'G_DESK_1', strikeRate: '1550.0000' },
       };
       rfqService.submitQuote.mockResolvedValue(quoteResult);
-
-      const emitSpy = jest.fn();
-      const secondTo = jest.fn().mockReturnValue({ emit: emitSpy });
-      mockServer.to.mockReturnValue({ to: secondTo });
+      const emits = captureRoomEmits();
 
       const response = await gateway.handleSubmitQuote(mockSocket, {
         rfqId: 'rfq-1',
@@ -164,43 +165,79 @@ describe('RfqGateway', () => {
 
       expect(mockSocket.join).toHaveBeenCalledWith('wallet:G_DESK_1');
       expect(mockSocket.join).toHaveBeenCalledWith('role:desk');
-      expect(mockServer.to).toHaveBeenCalledWith('wallet:G_IMPORTER_1');
-      expect(secondTo).toHaveBeenCalledWith('wallet:G_DESK_1');
-      expect(emitSpy).toHaveBeenCalledWith('quote_broadcast', quoteResult);
+      expect(emits['wallet:G_IMPORTER_1']).toHaveBeenCalledWith('quote_broadcast', quoteResult);
+
+      const deskPayload = emits['wallet:G_DESK_1'].mock.calls[0][1];
+      expect(deskPayload.rfq.quotes.map((q: any) => q.deskAddress)).toEqual(['G_DESK_1']);
+      expect(mockServer.emit).not.toHaveBeenCalled();
       expect(response.status).toBe('SUCCESS');
+      expect((response as any).result.rfq.quotes).toHaveLength(1);
     });
   });
 
   describe('handleAcceptQuote', () => {
-    it('scopes contract_matched ONLY to the two counterparties', async () => {
+    it('scopes contract_matched to the two counterparties without leaking losing quotes', async () => {
       const mockSocket: any = { id: 'socket-importer' };
       const matchResult: any = {
         rfq: {
           id: 'rfq-1',
           importerAddress: 'G_IMPORTER_1',
           status: 'ACCEPTED',
+          quotes: [
+            { id: 'quote-0', deskAddress: 'G_DESK_COMPETITOR' },
+            { id: 'quote-1', deskAddress: 'G_DESK_1' },
+          ],
         },
-        acceptedQuote: {
-          id: 'quote-1',
-          deskAddress: 'G_DESK_1',
-          status: 'ACCEPTED',
-        },
+        acceptedQuote: { id: 'quote-1', deskAddress: 'G_DESK_1', status: 'ACCEPTED' },
       };
       rfqService.acceptQuote.mockResolvedValue(matchResult);
-
-      const emitSpy = jest.fn();
-      const secondTo = jest.fn().mockReturnValue({ emit: emitSpy });
-      mockServer.to.mockReturnValue({ to: secondTo });
+      const emits = captureRoomEmits();
 
       const response = await gateway.handleAcceptQuote(mockSocket, {
         rfqId: 'rfq-1',
         quoteId: 'quote-1',
       });
 
-      expect(mockServer.to).toHaveBeenCalledWith('wallet:G_IMPORTER_1');
-      expect(secondTo).toHaveBeenCalledWith('wallet:G_DESK_1');
-      expect(emitSpy).toHaveBeenCalledWith('contract_matched', matchResult);
+      expect(emits['wallet:G_IMPORTER_1']).toHaveBeenCalledWith('contract_matched', matchResult);
+      const deskPayload = emits['wallet:G_DESK_1'].mock.calls[0][1];
+      expect(deskPayload.rfq.quotes.map((q: any) => q.id)).toEqual(['quote-1']);
+      expect(Object.keys(emits).sort()).toEqual(['wallet:G_DESK_1', 'wallet:G_IMPORTER_1']);
       expect(response.status).toBe('SUCCESS');
+    });
+  });
+
+  describe('handleGetOpenRfqs', () => {
+    const rfqs: any[] = [
+      {
+        id: 'rfq-1',
+        importerAddress: 'G_IMPORTER_1',
+        quotes: [
+          { id: 'q-a', deskAddress: 'G_DESK_A' },
+          { id: 'q-b', deskAddress: 'G_DESK_B' },
+        ],
+      },
+    ];
+
+    it('shows a desk only its own quotes', async () => {
+      rfqService.getOpenRfqs.mockResolvedValue(rfqs);
+      const result = await gateway.handleGetOpenRfqs({
+        data: { walletAddress: 'G_DESK_A' },
+      } as any);
+      expect(result[0].quotes.map((q) => q.id)).toEqual(['q-a']);
+    });
+
+    it('shows the RFQ owner every quote', async () => {
+      rfqService.getOpenRfqs.mockResolvedValue(rfqs);
+      const result = await gateway.handleGetOpenRfqs({
+        data: { walletAddress: 'G_IMPORTER_1' },
+      } as any);
+      expect(result[0].quotes).toHaveLength(2);
+    });
+
+    it('hides all quotes from unidentified sockets', async () => {
+      rfqService.getOpenRfqs.mockResolvedValue(rfqs);
+      const result = await gateway.handleGetOpenRfqs({ data: {} } as any);
+      expect(result[0].quotes).toHaveLength(0);
     });
   });
 
@@ -227,6 +264,21 @@ describe('RfqGateway', () => {
       expect(mockServer.to).toHaveBeenCalledWith('wallet:G_IMPORTER_1');
       expect(secondTo).toHaveBeenCalledWith('wallet:G_DESK_1');
       expect(emitSpy).toHaveBeenCalledWith('escrow_created', expect.any(Object));
+    });
+  });
+
+  describe('handleEscrowCreated (unknown quote)', () => {
+    it('rejects instead of broadcasting to everyone when the RFQ/quote is unknown', async () => {
+      rfqService.getRfq.mockResolvedValue(null);
+      const response = await gateway.handleEscrowCreated({
+        rfqId: 'missing',
+        quoteId: 'missing',
+        contractId: '1',
+        txHash: 'tx',
+      });
+      expect(response.status).toBe('ERROR');
+      expect(mockServer.emit).not.toHaveBeenCalled();
+      expect(mockServer.to).not.toHaveBeenCalled();
     });
   });
 

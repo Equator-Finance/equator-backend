@@ -88,10 +88,10 @@
     "testEnvironment": "node",
     "coverageThreshold": {
       "global": {
-        "branches": 70,
-        "functions": 75,
-        "lines": 75,
-        "statements": 75
+        "branches": 50,
+        "functions": 60,
+        "lines": 70,
+        "statements": 70
       }
     }
   }

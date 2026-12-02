@@ -6,16 +6,11 @@ import {
   ConnectedSocket,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  WsException,
 } from '@nestjs/websockets';
-import { Logger } from '@nestjs/common';
+import { Logger, UsePipes, ValidationPipe } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
-import {
-  RfqService,
-  RFQPayload,
-  QuotePayload,
-  RFQRecord,
-  QuoteRecord,
-} from './rfq.service';
+import { RfqService, RFQRecord } from './rfq.service';
 import {
   CreateRfqDto,
   SubmitQuoteDto,
@@ -43,12 +38,44 @@ export interface ForwardSettledNotification {
   txHash?: string;
 }
 
+const DESK_ROLES = new Set(['desk', 'MARKET_MAKER', 'role:desk']);
+
+export const walletRoom = (address: string) => `wallet:${address}`;
+export const DESK_ROOM = 'role:desk';
+
+/**
+ * Returns a copy of the RFQ containing only the quotes the given wallet may see:
+ * the RFQ owner sees every quote, a desk sees only its own. Prevents competing
+ * desks from learning each other's strike/margin (issue #20).
+ */
+export function scopeRfqForViewer(rfq: RFQRecord, viewer?: string): RFQRecord {
+  if (viewer && viewer === rfq.importerAddress) return rfq;
+  return { ...rfq, quotes: rfq.quotes.filter((q) => viewer && q.deskAddress === viewer) };
+}
+
+/**
+ * NOTE: Room membership is currently derived from client-supplied wallet
+ * addresses (handshake `auth`/`query`, `authenticate`, or the payload's own
+ * address). That is spoofable — a client can claim any wallet. Proper
+ * signature-based wallet auth (issue #1) must replace this before mainnet.
+ */
 @WebSocketGateway({
   cors: {
     origin: '*',
   },
   namespace: 'rfq',
 })
+@UsePipes(
+  new ValidationPipe({
+    whitelist: true,
+    transform: true,
+    exceptionFactory: (errors) =>
+      new WsException({
+        status: 'ERROR',
+        message: errors.flatMap((e) => Object.values(e.constraints ?? {})).join('; '),
+      }),
+  }),
+)
 export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
@@ -57,26 +84,24 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   constructor(private readonly rfqService: RfqService) {}
 
+  private identify(client: Socket, walletAddress?: string, role?: string) {
+    if (walletAddress) {
+      client.join(walletRoom(walletAddress));
+      if (client.data) client.data.walletAddress = walletAddress;
+    }
+    if (role && DESK_ROLES.has(role)) {
+      client.join(DESK_ROOM);
+    }
+  }
+
   handleConnection(client: Socket) {
     const auth = client.handshake.auth || {};
     const query = client.handshake.query || {};
 
-    const walletAddress = (auth.walletAddress || query.walletAddress) as
-      | string
-      | undefined;
+    const walletAddress = (auth.walletAddress || query.walletAddress) as string | undefined;
     const role = (auth.role || query.role) as string | undefined;
 
-    if (walletAddress) {
-      client.join(`wallet:${walletAddress}`);
-      this.logger.log(
-        `Socket ${client.id} joined wallet room wallet:${walletAddress}`,
-      );
-    }
-
-    if (role === 'desk' || role === 'MARKET_MAKER' || role === 'role:desk') {
-      client.join('role:desk');
-      this.logger.log(`Socket ${client.id} joined role room role:desk`);
-    }
+    this.identify(client, walletAddress, role);
   }
 
   handleDisconnect(client: Socket) {
@@ -84,47 +109,24 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('authenticate')
-  handleAuthenticate(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() payload: AuthenticateDto,
-  ) {
-    if (payload.walletAddress) {
-      client.join(`wallet:${payload.walletAddress}`);
-      this.logger.log(
-        `Socket ${client.id} authenticated into wallet:${payload.walletAddress}`,
-      );
-    }
-    if (payload.role === 'desk' || payload.role === 'MARKET_MAKER') {
-      client.join('role:desk');
-      this.logger.log(
-        `Socket ${client.id} authenticated into role:desk`,
-      );
-    }
+  handleAuthenticate(@ConnectedSocket() client: Socket, @MessageBody() payload: AuthenticateDto) {
+    this.identify(client, payload.walletAddress, payload.role);
     return { status: 'SUCCESS', message: 'Authenticated successfully' };
   }
 
   @SubscribeMessage('submit_rfq')
-  async handleSubmitRfq(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() payload: CreateRfqDto | RFQPayload,
-  ) {
+  async handleSubmitRfq(@ConnectedSocket() client: Socket, @MessageBody() payload: CreateRfqDto) {
     try {
-      // Auto-join importer socket to their wallet room
-      if (payload.importerAddress) {
-        client.join(`wallet:${payload.importerAddress}`);
-      }
+      this.identify(client, payload.importerAddress);
 
       const newRfq = await this.rfqService.createRfq(payload);
 
-      // Scoped: Broadcast new RFQ ONLY to role:desk (market makers)
-      this.server.to('role:desk').emit('rfq_broadcast', newRfq);
+      // Scoped: new RFQs go only to market makers (it has no quotes yet)
+      this.server.to(DESK_ROOM).emit('rfq_broadcast', newRfq);
 
       return { status: 'SUCCESS', rfq: newRfq };
     } catch (error) {
-      this.logger.error(
-        'Failed to create RFQ',
-        error instanceof Error ? error.stack : error,
-      );
+      this.logger.error('Failed to create RFQ', error instanceof Error ? error.stack : error);
       return { status: 'ERROR', message: (error as Error).message };
     }
   }
@@ -132,31 +134,23 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('submit_quote')
   async handleSubmitQuote(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: SubmitQuoteDto | QuotePayload,
+    @MessageBody() payload: SubmitQuoteDto,
   ) {
     try {
-      // Auto-join desk socket to their wallet room and role:desk
-      if (payload.deskAddress) {
-        client.join(`wallet:${payload.deskAddress}`);
-        client.join('role:desk');
-      }
+      this.identify(client, payload.deskAddress, 'desk');
 
       const result = await this.rfqService.submitQuote(payload);
       const importerAddress = result.rfq.importerAddress;
       const deskAddress = payload.deskAddress;
+      const deskView = { ...result, rfq: scopeRfqForViewer(result.rfq, deskAddress) };
 
-      // Scoped: Quotes go ONLY to the RFQ owner and the quoting desk
-      this.server
-        .to(`wallet:${importerAddress}`)
-        .to(`wallet:${deskAddress}`)
-        .emit('quote_broadcast', result);
+      // Scoped: the RFQ owner sees all quotes; the quoting desk sees only its own
+      this.server.to(walletRoom(importerAddress)).emit('quote_broadcast', result);
+      this.server.to(walletRoom(deskAddress)).emit('quote_broadcast', deskView);
 
-      return { status: 'SUCCESS', result };
+      return { status: 'SUCCESS', result: deskView };
     } catch (error) {
-      this.logger.error(
-        'Failed to submit quote',
-        error instanceof Error ? error.stack : error,
-      );
+      this.logger.error('Failed to submit quote', error instanceof Error ? error.stack : error);
       return { status: 'ERROR', message: (error as Error).message };
     }
   }
@@ -164,61 +158,58 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('accept_quote')
   async handleAcceptQuote(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: AcceptQuoteDto | { rfqId: string; quoteId: string },
+    @MessageBody() payload: AcceptQuoteDto,
   ) {
     try {
-      const result = await this.rfqService.acceptQuote(
-        payload.rfqId,
-        payload.quoteId,
-      );
+      const result = await this.rfqService.acceptQuote(payload.rfqId, payload.quoteId);
 
       const importerAddress = result.rfq.importerAddress;
       const deskAddress = result.acceptedQuote.deskAddress;
 
-      // Scoped: Matches go ONLY to the two counterparties
+      // Scoped: matches go only to the two counterparties; the desk does not
+      // see the losing quotes.
+      this.server.to(walletRoom(importerAddress)).emit('contract_matched', result);
       this.server
-        .to(`wallet:${importerAddress}`)
-        .to(`wallet:${deskAddress}`)
-        .emit('contract_matched', result);
+        .to(walletRoom(deskAddress))
+        .emit('contract_matched', { ...result, rfq: scopeRfqForViewer(result.rfq, deskAddress) });
 
       return { status: 'SUCCESS', result };
     } catch (error) {
-      this.logger.error(
-        'Failed to accept quote',
-        error instanceof Error ? error.stack : error,
-      );
+      this.logger.error('Failed to accept quote', error instanceof Error ? error.stack : error);
       return { status: 'ERROR', message: (error as Error).message };
     }
   }
 
+  /** Lists RFQs, with quotes filtered to what the requesting wallet may see. */
   @SubscribeMessage('get_open_rfqs')
-  async handleGetOpenRfqs() {
-    return this.rfqService.getOpenRfqs();
+  async handleGetOpenRfqs(@ConnectedSocket() client: Socket) {
+    const viewer = client?.data?.walletAddress as string | undefined;
+    const rfqs = await this.rfqService.getOpenRfqs();
+    return rfqs.map((rfq) => scopeRfqForViewer(rfq, viewer));
   }
 
   /**
    * Relays the on-chain contract ID once the Importer submits `create_forward`,
    * so the matched OTC Desk knows which contract to fund with `fund_desk_margin`.
-   * Scoped ONLY to the counterparties.
+   * Scoped ONLY to the counterparties; unknown RFQ/quote pairs are rejected.
    */
   @SubscribeMessage('escrow_created')
-  async handleEscrowCreated(
-    @MessageBody()
-    payload: EscrowCreatedDto | { rfqId: string; quoteId: string; contractId: string; txHash: string },
-  ) {
+  async handleEscrowCreated(@MessageBody() payload: EscrowCreatedDto) {
     try {
       const rfq = await this.rfqService.getRfq(payload.rfqId);
       const quote = rfq?.quotes.find((q) => q.id === payload.quoteId);
 
-      if (rfq && quote) {
-        this.server
-          .to(`wallet:${rfq.importerAddress}`)
-          .to(`wallet:${quote.deskAddress}`)
-          .emit('escrow_created', payload);
-      } else {
-        // Fallback if rfq lookup fails
-        this.server.emit('escrow_created', payload);
+      if (!rfq || !quote) {
+        return {
+          status: 'ERROR',
+          message: `Quote ${payload.quoteId} not found for RFQ ${payload.rfqId}`,
+        };
       }
+
+      this.server
+        .to(walletRoom(rfq.importerAddress))
+        .to(walletRoom(quote.deskAddress))
+        .emit('escrow_created', payload);
 
       return { status: 'SUCCESS' };
     } catch (error) {
@@ -230,14 +221,12 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  /**
-   * Indexer push notification: emits `forward_activated` ONLY to the two counterparties.
-   */
+  /** Indexer push notification: emits `forward_activated` ONLY to the two counterparties. */
   notifyForwardActivated(notification: ForwardActivatedNotification) {
     if (!this.server) return;
     this.server
-      .to(`wallet:${notification.importer}`)
-      .to(`wallet:${notification.marketMaker}`)
+      .to(walletRoom(notification.importer))
+      .to(walletRoom(notification.marketMaker))
       .emit('forward_activated', notification);
 
     this.logger.log(
@@ -245,14 +234,12 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
     );
   }
 
-  /**
-   * Indexer/Relayer push notification: emits `forward_settled` ONLY to the two counterparties.
-   */
+  /** Indexer/Relayer push notification: emits `forward_settled` ONLY to the two counterparties. */
   notifyForwardSettled(notification: ForwardSettledNotification) {
     if (!this.server) return;
     this.server
-      .to(`wallet:${notification.importer}`)
-      .to(`wallet:${notification.marketMaker}`)
+      .to(walletRoom(notification.importer))
+      .to(walletRoom(notification.marketMaker))
       .emit('forward_settled', notification);
 
     this.logger.log(

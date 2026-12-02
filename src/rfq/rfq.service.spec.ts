@@ -66,10 +66,7 @@ describe('RfqService', () => {
     };
 
     const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        RfqService,
-        { provide: PrismaService, useValue: prisma },
-      ],
+      providers: [RfqService, { provide: PrismaService, useValue: prisma }],
     }).compile();
 
     service = module.get<RfqService>(RfqService);
