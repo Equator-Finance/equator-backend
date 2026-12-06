@@ -115,11 +115,11 @@ The demo stack is defined in [`render.yaml`](render.yaml) (Render Blueprint): Po
 
 | Component | Testnet value |
 | --- | --- |
-| Escrow contract | `CCURYORCGK4A3R7ZZ75ZN7AIJGI7H4IT5TJ7V3MGWXAMTNPGNXRE6MBX` |
+| Escrow contract | `CASEFKAL7EM4KTACG65TYCSGTZ3X3J7YDZR5J4236DW3BWWGTTSHSFHY` |
 | Demo USDC (SAC) | `CCVUM2UDSMOFTA3NQC5G4MO7IHPRVBLSQMHENXFBWN7AVE3VVI437CAV` (asset `USDC:GDKG2P4355J443UZQCXRSH2C6PNPUOJBAQF4RSFFQUXUJXWC2ZD2WYXF`) |
 | Oracle / relayer address | `GDIK4GY7TDRU62D2EMUDFVATTTMTG7M3QR5O4UN4ALAP36CUBT4VW7RA` |
 
-`ORACLE_SECRET_KEY` is set manually in Render (`sync: false`) and must be the secret for the oracle address above.
+The escrow was deployed with constructor args `--admin GBO23GJXJQOMEQX6S5YGEZGMBJA5WJPMHXGB6PBLCZJ5EHF6GIKM5XTC --usdc_token <Demo USDC SAC> --oracle <Oracle address>`, and NGN/USD, ARS/USD, COP/USD and BRL/USD are allowlisted via `set_currency_pair`. `ORACLE_SECRET_KEY` is set manually in Render (`sync: false`) and must be the secret for the escrow's configured oracle (`get_oracle`).
 
 **Demo wallets.** The demo USDC is a testnet asset we issue, so wallets need a trustline and a minted balance before they can post margin. Run (requires the stellar CLI and the `equator-usdc-issuer` key):
 
