@@ -108,3 +108,25 @@ equator-backend/
 * **Key Tasks & Deliverables:**
   * **KYC/AML Gateway:** Middleware integrating Sumsub/Persona for corporate entity verification before trading access is granted.
   * **Auto-Settlement Relayer:** Automated NestJS Cron bot that triggers the `settle_at_maturity()` function on Soroban as soon as the maturity block height is reached.
+
+## 🌐 Testnet Demo Deployment
+
+The demo stack is defined in [`render.yaml`](render.yaml) (Render Blueprint): Postgres, Key Value (Redis), this backend (Docker) and `equator-frontend` (Next.js), all on the free tier.
+
+| Component | Testnet value |
+| --- | --- |
+| Escrow contract | `CCURYORCGK4A3R7ZZ75ZN7AIJGI7H4IT5TJ7V3MGWXAMTNPGNXRE6MBX` |
+| Demo USDC (SAC) | `CCVUM2UDSMOFTA3NQC5G4MO7IHPRVBLSQMHENXFBWN7AVE3VVI437CAV` (asset `USDC:GDKG2P4355J443UZQCXRSH2C6PNPUOJBAQF4RSFFQUXUJXWC2ZD2WYXF`) |
+| Oracle / relayer address | `GDIK4GY7TDRU62D2EMUDFVATTTMTG7M3QR5O4UN4ALAP36CUBT4VW7RA` |
+
+`ORACLE_SECRET_KEY` is set manually in Render (`sync: false`) and must be the secret for the oracle address above.
+
+**Demo wallets.** The demo USDC is a testnet asset we issue, so wallets need a trustline and a minted balance before they can post margin. Run (requires the stellar CLI and the `equator-usdc-issuer` key):
+
+```bash
+scripts/demo-wallet.sh my-importer 100000
+```
+
+Import the printed secret into Freighter (network: Testnet), then use the importer and desk pages.
+
+**Known demo limits.** Free Render services sleep after 15 minutes idle (first request takes ~30–60s, and the indexer/relayer crons pause while asleep). Settlement is skipped until `ORACLE_RATE_SOURCE_URL` is configured.
