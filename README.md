@@ -67,20 +67,38 @@ graph TD
 
 ---
 
-## 🛠 Project Structure (Target)
+## 🛠 Project Structure
 
 ```text
 equator-backend/
 ├── src/
-│   ├── rfq/             # RfqModule: WebSocket gateway for RFQ order matching
-│   ├── indexer/         # IndexerModule: Soroban RPC event listener & DB sync
-│   ├── relayer/         # RelayerModule: Cron bot executing maturity settlements
-│   ├── notifications/   # NotificationModule: Push/Email notification dispatcher
-│   └── kyc/             # KycModule: Institutional onboarding & Sumsub integration
-├── prisma/              # Prisma database schema & migrations
-├── docker-compose.yml   # Local environment setup (NestJS API, Postgres, Redis)
-├── Dockerfile           # Multi-stage production container build
+│   ├── rfq/             # RfqModule: Socket.IO gateway (/rfq) for RFQs, quotes and acceptance
+│   ├── indexer/         # IndexerModule: polls Soroban RPC for escrow `activated`/`settled` events
+│   ├── relayer/         # RelayerModule: cron that settles matured forwards via `settle_forward`
+│   ├── oracle/          # OracleService: fetches spot FX rates from ORACLE_RATE_SOURCE_URL
+│   ├── soroban/         # Soroban RPC client and transaction helpers
+│   ├── prisma/          # PrismaService
+│   ├── config/          # Joi environment validation
+│   └── logger/          # Structured logging
+├── prisma/              # Prisma schema & migrations
+├── scripts/             # demo-wallet.sh (testnet USDC trustline + mint)
+├── docker-compose.yml   # Local API + Postgres + Redis
+├── Dockerfile           # Production container (runs migrations on boot)
+├── render.yaml          # Render Blueprint for the testnet demo
 └── README.md
+```
+
+Planned modules: `notifications/` (Phase 2) and `kyc/` (Phase 3).
+
+### Running locally
+
+```bash
+cp .env.example .env          # fill in ESCROW_CONTRACT_ID and, for settlement, ORACLE_SECRET_KEY
+docker compose up -d postgres redis
+npm install
+npx prisma migrate deploy
+npm run start:dev             # http://localhost:4000, Socket.IO namespace /rfq
+npm test
 ```
 
 ---
@@ -90,8 +108,8 @@ equator-backend/
 ### Phase 1: RFQ Matching Engine & Soroban Event Indexer
 * **Goal:** Enable off-chain quote negotiation and track active Soroban contract states in real time.
 * **Key Tasks & Deliverables:**
-  * **WebSocket RFQ Server:** Build bi-directional NestJS WebSocket Gateway for importers to broadcast RFQs and OTC desks to respond with rates.
-  * **Soroban Event Listener:** Poll and index Soroban RPC logs to monitor `ForwardCreated`, `MarginLocked`, and `Settled` events.
+  * **WebSocket RFQ Server:** ✅ Bi-directional NestJS WebSocket Gateway for importers to broadcast RFQs and OTC desks to respond with rates.
+  * **Soroban Event Listener:** ✅ Polls Soroban RPC for the escrow's `activated` and `settled` events, stores them in `OnChainContract` and pushes `forward_activated`/`forward_settled` to both parties.
   * **Database Layer:** Implement PostgreSQL database schema to store historical quotes, contract states, and user profiles.
 
 ### Phase 2: Real-time Alerting & Oracle Heartbeat Monitor
@@ -107,11 +125,11 @@ equator-backend/
 * **Goal:** Streamline institutional onboarding and provide zero-click transaction execution.
 * **Key Tasks & Deliverables:**
   * **KYC/AML Gateway:** Middleware integrating Sumsub/Persona for corporate entity verification before trading access is granted.
-  * **Auto-Settlement Relayer:** Automated NestJS Cron bot that triggers the `settle_at_maturity()` function on Soroban as soon as the maturity block height is reached.
+  * **Auto-Settlement Relayer:** Automated NestJS Cron bot that calls `settle_forward()` on Soroban once a forward's maturity timestamp has passed. A first version is live: the relayer cron settles matured forwards when `ORACLE_RATE_SOURCE_URL` is configured.
 
 ## 🌐 Testnet Demo Deployment
 
-The demo stack is defined in [`render.yaml`](render.yaml) (Render Blueprint): Postgres, Key Value (Redis), this backend (Docker) and `equator-frontend` (Next.js), all on the free tier.
+The backend stack is defined in [`render.yaml`](render.yaml) (Render Blueprint): Postgres, Key Value (Redis) and this backend (Docker), all on the free tier. The web app, `equator-frontend`, is hosted on Vercel at [equatorfinance.vercel.app](https://equatorfinance.vercel.app).
 
 | Component | Testnet value |
 | --- | --- |
