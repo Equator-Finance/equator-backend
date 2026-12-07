@@ -45,24 +45,3 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-
-  - type: web
-    name: equator-frontend
-    runtime: node
-    plan: free
-    region: oregon
-    repo: https://github.com/Equator-Finance/equator-frontend
-    branch: main
-    buildCommand: npm ci && npm run build
-    startCommand: npm start
-    envVars:
-      - key: NODE_VERSION
-        value: "20"
-      - key: NEXT_PUBLIC_BACKEND_URL
-        value: https://equator-backend-uwdv.onrender.com
-      - key: NEXT_PUBLIC_SOROBAN_RPC_URL
-        value: https://soroban-testnet.stellar.org
-      - key: NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE
-        value: Test SDF Network ; September 2015
-      - key: NEXT_PUBLIC_ESCROW_CONTRACT_ID
-        value: CASEFKAL7EM4KTACG65TYCSGTZ3X3J7YDZR5J4236DW3BWWGTTSHSFHY

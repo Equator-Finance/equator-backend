@@ -129,7 +129,7 @@ npm test
 
 ## 🌐 Testnet Demo Deployment
 
-The demo stack is defined in [`render.yaml`](render.yaml) (Render Blueprint): Postgres, Key Value (Redis), this backend (Docker) and `equator-frontend` (Next.js), all on the free tier.
+The backend stack is defined in [`render.yaml`](render.yaml) (Render Blueprint): Postgres, Key Value (Redis) and this backend (Docker), all on the free tier. The web app, `equator-frontend`, is hosted on Vercel at [equatorfinance.vercel.app](https://equatorfinance.vercel.app).
 
 | Component | Testnet value |
 | --- | --- |
