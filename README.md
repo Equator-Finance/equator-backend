@@ -78,7 +78,8 @@ equator-backend/
 │   ├── oracle/          # OracleService: fetches spot FX rates from ORACLE_RATE_SOURCE_URL
 │   ├── soroban/         # Soroban RPC client and transaction helpers
 │   ├── prisma/          # PrismaService
-│   ├── config/          # Joi environment validation
+│   ├── config/          # Joi environment validation, CORS allowlist
+│   ├── throttle/        # ThrottleModule: Redis-backed WebSocket rate limiting
 │   └── logger/          # Structured logging
 ├── prisma/              # Prisma schema & migrations
 ├── scripts/             # demo-wallet.sh (testnet USDC trustline + mint)
@@ -100,6 +101,8 @@ npx prisma migrate deploy
 npm run start:dev             # http://localhost:4000, Socket.IO namespace /rfq
 npm test
 ```
+
+**Abuse limits.** HTTP and the `/rfq` Socket.IO namespace only accept browser origins listed in `CORS_ORIGINS` (required in production). Socket.IO messages are capped at `WS_MAX_PAYLOAD_BYTES`, and every event is rate-limited per socket and per wallet through Redis. Write events have a stricter budget (`WS_WRITE_RATE_LIMIT`). Over-limit events are rejected with an `exception` event carrying `code: "RATE_LIMITED"` and `retryAfterMs`. See [`.env.example`](.env.example).
 
 ---
 
