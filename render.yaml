@@ -35,6 +35,8 @@ services:
           type: keyvalue
           name: equator-redis
           property: connectionString
+      - key: CORS_ORIGINS
+        value: https://equatorfinance.vercel.app
       - key: SOROBAN_RPC_URL
         value: https://soroban-testnet.stellar.org
       - key: STELLAR_NETWORK_PASSPHRASE

@@ -10,6 +10,22 @@ export const envValidationSchema = Joi.object({
   }),
   REDIS_URL: Joi.string().default('redis://localhost:6379'),
 
+  // CORS allowlist (comma-separated) shared by HTTP and the Socket.IO gateway.
+  // Required in production; `*` must be set explicitly to allow every origin.
+  CORS_ORIGINS: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().required().messages({
+      'any.required': 'CORS_ORIGINS is required in production environment',
+    }),
+    otherwise: Joi.string().allow('').optional(),
+  }),
+
+  // Socket.IO abuse limits
+  WS_MAX_PAYLOAD_BYTES: Joi.number().integer().positive().default(16384),
+  WS_RATE_LIMIT_WINDOW_MS: Joi.number().integer().positive().default(60000),
+  WS_RATE_LIMIT: Joi.number().integer().positive().default(60),
+  WS_WRITE_RATE_LIMIT: Joi.number().integer().positive().default(10),
+
   // Stellar & Soroban
   SOROBAN_RPC_URL: Joi.string().uri().default('https://soroban-testnet.stellar.org'),
   STELLAR_NETWORK_PASSPHRASE: Joi.string().default('Test SDF Network ; September 2015'),

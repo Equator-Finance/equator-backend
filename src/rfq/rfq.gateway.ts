@@ -8,7 +8,7 @@ import {
   OnGatewayDisconnect,
   WsException,
 } from '@nestjs/websockets';
-import { Logger, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Logger, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { RfqError, RfqService, RFQRecord } from './rfq.service';
 import {
@@ -18,6 +18,8 @@ import {
   EscrowCreatedDto,
   AuthenticateDto,
 } from './dto/rfq.dto';
+import { WsThrottlerGuard } from '../throttle/ws-throttler.guard';
+import { WsThrottle } from '../throttle/ws-throttle.decorator';
 
 export interface ForwardActivatedNotification {
   contractId: string;
@@ -70,13 +72,14 @@ export function rfqErrorAck(error: unknown) {
  * addresses (handshake `auth`/`query`, `authenticate`, or the payload's own
  * address). That is spoofable — a client can claim any wallet. Proper
  * signature-based wallet auth (issue #1) must replace this before mainnet.
+ *
+ * CORS (CORS_ORIGINS allowlist) and the max payload size are applied by
+ * `RedisIoAdapter`; every event is rate-limited by `WsThrottlerGuard`.
  */
 @WebSocketGateway({
-  cors: {
-    origin: '*',
-  },
   namespace: 'rfq',
 })
+@UseGuards(WsThrottlerGuard)
 @UsePipes(
   new ValidationPipe({
     whitelist: true,
@@ -127,6 +130,7 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('submit_rfq')
+  @WsThrottle('write')
   async handleSubmitRfq(@ConnectedSocket() client: Socket, @MessageBody() payload: CreateRfqDto) {
     try {
       this.identify(client, payload.importerAddress);
@@ -144,6 +148,7 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('submit_quote')
+  @WsThrottle('write')
   async handleSubmitQuote(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: SubmitQuoteDto,
@@ -168,6 +173,7 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('accept_quote')
+  @WsThrottle('write')
   async handleAcceptQuote(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: AcceptQuoteDto,
@@ -213,6 +219,7 @@ export class RfqGateway implements OnGatewayConnection, OnGatewayDisconnect {
    * Scoped ONLY to the counterparties; unknown RFQ/quote pairs are rejected.
    */
   @SubscribeMessage('escrow_created')
+  @WsThrottle('write')
   async handleEscrowCreated(@MessageBody() payload: EscrowCreatedDto) {
     try {
       const rfq = await this.rfqService.getRfq(payload.rfqId);

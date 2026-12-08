@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { RfqGateway } from './rfq.gateway';
 import { RfqError, RfqService } from './rfq.service';
+import { WsThrottlerGuard } from '../throttle/ws-throttler.guard';
 
 describe('RfqGateway', () => {
   let gateway: RfqGateway;
@@ -18,7 +19,10 @@ describe('RfqGateway', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [RfqGateway, { provide: RfqService, useValue: mockRfqService }],
-    }).compile();
+    })
+      .overrideGuard(WsThrottlerGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
 
     gateway = module.get<RfqGateway>(RfqGateway);
     rfqService = module.get(RfqService);
